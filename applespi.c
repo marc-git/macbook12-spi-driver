@@ -59,9 +59,9 @@
 #include <linux/trace_events.h>
 #include <linux/version.h>
 #include <linux/wait.h>
+#include <linux/unaligned.h>
 
 #include <asm/barrier.h>
-#include <asm/unaligned.h>
 
 #define CREATE_TRACE_POINTS
 #include "applespi.h"
@@ -1224,7 +1224,9 @@ static const struct file_operations applespi_tp_dim_fops = {
 	.owner = THIS_MODULE,
 	.open = applespi_tp_dim_open,
 	.read = applespi_tp_dim_read,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
 	.llseek = no_llseek,
+#endif
 };
 
 static void report_finger_data(struct input_dev *input, int slot,
