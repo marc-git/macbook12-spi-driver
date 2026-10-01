@@ -77,6 +77,26 @@ Touchbar/ALS/iBridge:
 ---------------------
 The touchbar and ambient-light-sensor (ALS) are part of the iBridge chip, and hence there are 3 modules corresponding to these (`apple_ibridge`, `apple_ib_tb`, and `apple_ib_als`). Generally loading any one of these will load the others, unless you are loading them via `insmod`. If loading manually (i.e. via `insmod`), you need to first load the `industrialio_triggered_buffer` module.
 
+On kernels 6.3 and later the touchbar needs one extra step. The iBridge exposes two HID interfaces, and the second one (`0003:05AC:8600.0002` here — the number after the last dot can differ, `ls /sys/bus/hid/devices/ | grep 05AC:8600` lists both) is claimed by `hid-sensor-hub` before `apple_ibridge` gets to it. That is the interface carrying the vendor usage page `0xff12` the touchbar driver works through, so the touchbar stays dark. The reason is that this interface's report descriptor opens with a sensor usage page inside an application collection, and since 6.3 `hid_scan_collection()` in `drivers/hid/hid-core.c` files that under `HID_GROUP_SENSOR_HUB` — the second half of the condition is what 6.3 added:
+```
+	if (((parser->global.usage_page << 16) == HID_UP_SENSOR) &&
+	    (type == HID_COLLECTION_PHYSICAL ||
+	     type == HID_COLLECTION_APPLICATION))
+		hid->group = HID_GROUP_SENSOR_HUB;
+```
+
+`apple_ibridge` can displace the generic `hid-generic` driver but not another specific one, so it cannot take the interface back on its own. Two ways around it:
+
+* Blacklist `hid_sensor_hub` — `apple_ib_als` covers the light sensor — **and then regenerate your initramfs**. `hid-sensor-hub.ko` normally ships inside the image, and so does the image's own copy of `/etc/modprobe.d`, so until you rebuild it the module is still loaded from the initramfs, several seconds before anything on the root filesystem is read.
+* Or leave the capture alone and hand the interface over afterwards:
+  ```
+  echo 0003:05AC:8600.0002 > /sys/bus/hid/drivers/hid-sensor-hub/unbind
+  echo 0003:05AC:8600.0002 > /sys/bus/hid/drivers/apple-ibridge-hid/bind
+  ```
+  If you automate this from a udev rule, run it from a systemd unit rather than `RUN+=`, so that udev is not unbinding and rebinding the very device it is processing at that moment.
+
+Either way, a working touchbar shows `fnmode`, `idle_timeout` and `dim_timeout` under `/sys/bus/hid/devices/0003:05AC:8600.0001/`.
+
 The touchbar driver provides basic touchbar functionality (enabling the touchbar and switching between modes based on the FN key). The touchbar is automatically dimmed and later switched off if no (internal) keyboard, touchpad, or touchbar input is received for a period of time; any (internal) keyboard, touchpad, or touchbar input switches it back on. The timeouts till the touchbar is dimmed and turned off can be changed via the `idle_timeout` and `dim_timeout` module params or sysfs attributes (`/sys/class/input/input9/device/...`); they default to 5 min and 4.5 min, respectively. See also `modinfo apple_ib_tb`.
 
 The ALS driver exposes the ambient light sensor; if you have the `iio-sensor-proxy` installed then it should be recognized and handled automatically.
